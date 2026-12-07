@@ -36,6 +36,14 @@ jobs:
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
       - uses: julia-actions/cache@v2
+
+      - name: Add package registries
+        run: |
+          julia -e '
+            using Pkg
+            Pkg.Registry.add(RegistrySpec(name="General"))
+            Pkg.Registry.add(RegistrySpec(url="https://github.com/henrij22/JuliaRegistry"))
+          '
       - name: Install xvfb and graphics dependencies
         run: |
           sudo apt-get update
