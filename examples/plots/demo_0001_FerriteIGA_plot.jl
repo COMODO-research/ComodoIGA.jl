@@ -12,7 +12,7 @@ using ComodoIGA.GLMakie
 # an element is a region between consecutive knot values—a knot span
 # The associated control points, their basis functions, and any NURBS weights together define the geometry within that region.
 
-show_control_points = true          # true / false
+show_control_points = false          # true / false
 
 GLMakie.closeall()
 

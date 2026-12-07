@@ -97,7 +97,7 @@ end
 # nels = (20, 10)
 
 order = 2
-nels = (500, 500) 
+nels = (30, 30) 
 
 color_max = 0.5 
 nurbsmesh = generate_nurbs_patch(:plate_with_hole, nels, order)
@@ -146,71 +146,73 @@ apply!(K, f, ch)
 
 @time U = K \ f
 
-# # Displacement coefficients associated with control points
-# u_control = reshape(U, 2, :)
+# Displacement coefficients associated with control points
+u_control = reshape(U, 2, :)
 
-# ux = u_control[1, :]
-# uy = u_control[2, :]
+ux = u_control[1, :]
+uy = u_control[2, :]
 
-# disp_control = [Point{2,Float64}(ux[j], uy[j]) for j in eachindex(ux)]
+disp_control = [Point{2,Float64}(ux[j], uy[j]) for j in eachindex(ux)]
 
-# # Physical displacement at Ve
-# disp_points = displacement_at_vertices(grid, dh, U, ip_u, E, Ve)
+# Physical displacement at Ve
+disp_points = displacement_at_vertices(grid, dh, U, ip_u, E, Ve)
 
-# # Step 0 is undeformed, followed by 20 loading increments
-# numSteps = 20
-# scale = 1.0
-# load_factors = range(0.0, 1.0; length = numSteps + 1)
+# Step 0 is undeformed, followed by 20 loading increments
+numSteps = 20
+scale = 1.0
+load_factors = range(0.0, 1.0; length = numSteps + 1)
 
-# UT = [α .* disp_points for α in load_factors]
-# UT_mag = [[sqrt(p[1]^2 + p[2]^2) for p in displacement] for displacement in UT]
+UT = [α .* disp_points for α in load_factors]
+UT_mag = [[sqrt(p[1]^2 + p[2]^2) for p in displacement] for displacement in UT]
 
-# ut_mag_max = maximum.(UT_mag)
+ut_mag_max = maximum.(UT_mag)
 
-# # Deformed element vertices
-# VT = [Ve .+ scale .* displacement for displacement in UT]
+# Deformed element vertices
+VT = [Ve .+ scale .* displacement for displacement in UT]
 
-# # Deformed control points
-# VcT = [Vc .+ (scale * α) .* disp_control for α in load_factors]
+# Deformed control points
+VcT = [Vc .+ (scale * α) .* disp_control for α in load_factors]
 
-# # Plot limits
-# xmin = minimum(p[1] for vertices in VT for p in vertices)
-# xmax = maximum(p[1] for vertices in VT for p in vertices)
-# ymin = minimum(p[2] for vertices in VT for p in vertices)
-# ymax = maximum(p[2] for vertices in VT for p in vertices)
+# Plot limits
+xmin = minimum(p[1] for vertices in VT for p in vertices)
+xmax = maximum(p[1] for vertices in VT for p in vertices)
+ymin = minimum(p[2] for vertices in VT for p in vertices)
+ymax = maximum(p[2] for vertices in VT for p in vertices)
 
-# padding = 0.05 * max(xmax - xmin, ymax - ymin)
-# # color_max = max(maximum(ut_mag_max), eps(Float64))
-# color_max = 0.5
-# # Visualization setup
-# fig_disp = Figure(size = (900, 700))
-# stepStart = 0
+padding = 0.05 * max(xmax - xmin, ymax - ymin)
+# color_max = max(maximum(ut_mag_max), eps(Float64))
+color_max = 0.5
+# Visualization setup
+fig_disp = Figure(size = (900, 700))
+stepStart = 0
 
-# ax3 = Axis(fig_disp[1, 1], aspect = DataAspect(), xlabel = "X", ylabel = "Y", title = "Step: $stepStart")
+ax3 = Axis(fig_disp[1, 1], aspect = DataAspect(), xlabel = "X", ylabel = "Y", title = "Step: $stepStart")
 
-# xlims!(ax3, xmin - padding, xmax + padding)
-# ylims!(ax3, ymin - padding, ymax + padding)
+xlims!(ax3, xmin - padding, xmax + padding)
+ylims!(ax3, ymin - padding, ymax + padding)
 
-# hp = meshplot!(ax3, F, VT[stepStart + 1]; 
-# strokecolor = :black, strokewidth = 2,
-#  shading = false, color = UT_mag[stepStart + 1], 
-#  transparency = false, colormap = :turbo, colorrange = (0.0, color_max))
+hp = meshplot!(ax3, F, VT[stepStart + 1]; 
+strokecolor = :black, strokewidth = 2,
+ shading = false, color = UT_mag[stepStart + 1], 
+ transparency = false, colormap = :turbo, colorrange = (0.0, color_max))
 
-# Colorbar(fig_disp[1, 2], hp.plots[1], label = "Displacement magnitude")
+Colorbar(fig_disp[1, 2], hp.plots[1], label = "Displacement magnitude")
 
-# hSlider = Slider(fig_disp[2, 1], range = 0:numSteps, startvalue = stepStart, linewidth = 30)
+hSlider = Slider(fig_disp[2, 1], range = 0:numSteps, startvalue = stepStart, linewidth = 30)
 
-# on(hSlider.value) do stepIndex
-#     stateIndex = stepIndex + 1
-#     hp[1] = GeometryBasics.Mesh(VT[stateIndex], F)
-#     hp.color = UT_mag[stateIndex]
-#     ax3.title = "Step: $stepIndex"
-# end
+on(hSlider.value) do stepIndex
+    stateIndex = stepIndex + 1
+    hp[1] = GeometryBasics.Mesh(VT[stateIndex], F)
+    hp.color = UT_mag[stateIndex]
+    ax3.title = "Step: $stepIndex"
+end
 
-# slidercontrol(hSlider, ax3)
-# display(GLMakie.Screen(), fig_disp)
+slidercontrol(hSlider, ax3)
+display(GLMakie.Screen(), fig_disp)
 
+dir_saved = joinpath(ComodoIGA_dir(), "assets", "vtu", "plate_with_hole.vtu")
+mkpath(dirname(dir_saved))
 # # Export the full solution
-# VTKIGAFile("plate_with_hole.vtu", grid) do vtk
-#     write_solution(vtk, dh, U)
-# end;
+VTKIGAFile(dir_saved, grid) do vtk
+    write_solution(vtk, dh, U)
+end;

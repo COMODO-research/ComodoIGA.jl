@@ -69,27 +69,33 @@ _refdim(::Type{Ferrite.RefQuadrilateral}) = 2
 _refdim(::Type{Ferrite.RefHexahedron})    = 3
 
 """
-    PointMerger{D}(digits)
+    PointMerger{D,K}()
 
-Callable that returns one index per distinct point, so corners shared between
-neighbouring elements become one vertex. Coordinates are compared after rounding
-to `digits` decimals.
+Assign one vertex index per topological or parametric key. Physical coordinates
+are stored unchanged; they are never rounded or used to identify vertices.
 """
-struct PointMerger{D}
+struct PointMerger{D,K}
     points::Vector{Point{D,Float64}}
-    lookup::Dict{NTuple{D,Float64},Int}
-    digits::Int
+    lookup::Dict{K,Int}
 end
-PointMerger{D}(digits::Int) where {D} =
-    PointMerger{D}(Point{D,Float64}[], Dict{NTuple{D,Float64},Int}(), digits)
+PointMerger{D,K}() where {D,K} =
+    PointMerger{D,K}(Point{D,Float64}[], Dict{K,Int}())
 
-function (m::PointMerger{D})(p) where {D}
-    q   = Point{D,Float64}(Tuple(p))
-    key = ntuple(d -> round(q[d]; digits = m.digits) + 0.0, D)   # + 0.0 turns -0.0 into 0.0
+function (m::PointMerger{D})(key, p) where {D}
     return get!(m.lookup, key) do
-        push!(m.points, q)
+        push!(m.points, Point{D,Float64}(Tuple(p)))
         length(m.points)
     end
+end
+
+# At a tensor-product spline corner, the nonzero global basis-function support
+# identifies the knot vertex. Repeated knots naturally keep discontinuities apart.
+function corner_key(grid::FerriteIGA.BezierGrid, cellid, corner)
+    nodes = grid.cells[cellid].nodes
+    extraction = grid.beo[cellid]
+    extraction === nothing && return (nodes[corner],)
+    return Tuple(sort!([nodes[i] for i in eachindex(nodes)
+                        if !iszero(extraction.C[i][corner])]))
 end
 
 _element_type(R) = R == 2 ? QuadFace{Int} : Hex8{Int}
@@ -105,23 +111,23 @@ end
 # ==================================================================
 
 """
-    element_mesh(grid::FerriteIGA.BezierGrid; digits = 10) -> (E, Ve)
+    element_mesh(grid::FerriteIGA.BezierGrid) -> (E, Ve)
 
 A Bézier element passes through its corner Bézier points, so those are the exact
 physical element corners for any geometry. They come first in each cell (Ferrite order).
 The order of the grid does not matter here; note that FerriteIGA's `BezierGrid` only
 accepts patches with the same order in every direction.
 """
-function element_mesh(grid::FerriteIGA.BezierGrid; digits::Int = 10)
+function element_mesh(grid::FerriteIGA.BezierGrid)
     R  = _check_pdim(parametric_dim(grid))
     D  = spatial_dim(grid)
     nc = 2^R
-    merge = PointMerger{D}(digits)
+    merge = PointMerger{D,Tuple{Vararg{Int}}}()
 
     E = Vector{_element_type(R)}(undef, Ferrite.getncells(grid))
     for c in 1:Ferrite.getncells(grid)
         xb   = first(FerriteIGA.get_bezier_coordinates(grid, c))
-        E[c] = _element_type(R)(ntuple(a -> merge(xb[a]), nc))
+        E[c] = _element_type(R)(ntuple(a -> merge(corner_key(grid, c, a), xb[a]), nc))
     end
     return E, merge.points
 end
@@ -180,28 +186,25 @@ function set_order_and_elements!(geometry, order, nels)
 end
 
 """
-    element_mesh(grid::FerriteGismo.IGAGrid; digits = 10) -> (E, Ve)
+    element_mesh(grid::FerriteGismo.IGAGrid) -> (E, Ve)
 
-Exact physical element corners: from `exportGrid` for plates and surfaces, from the
-knot-span corners mapped with `toPhysical` for solids. Works for THB grids too.
+Map knot-span corners to physical space, identifying shared vertices by their
+parametric coordinates. Works for tensor-product and THB grids.
 """
-function element_mesh(grid::FerriteGismo.IGAGrid; digits::Int = 10)
+function element_mesh(grid::FerriteGismo.IGAGrid)
     R = _check_pdim(parametric_dim(grid))
     D = spatial_dim(grid)
-    merge = PointMerger{D}(digits)
-
-    if R == 2
-        eg = FerriteGismo.exportGrid(grid; subdivision = 1)
-        E  = [QuadFace{Int}(map(n -> merge(eg.nodes[n].x), cell.nodes)) for cell in eg.cells]
-        return E, merge.points
-    end
-
-    E = Hex8{Int}[]
+    merge = PointMerger{D,NTuple{R,Float64}}()
+    E = Vector{_element_type(R)}()
     for ks in grid.knotSpans
         l, u = ks.lower, ks.upper
-        corners = ((l[1], l[2], l[3]), (u[1], l[2], l[3]), (u[1], u[2], l[3]), (l[1], u[2], l[3]),
-                   (l[1], l[2], u[3]), (u[1], l[2], u[3]), (u[1], u[2], u[3]), (l[1], u[2], u[3]))
-        push!(E, Hex8{Int}(map(ξ -> merge(FerriteGismo.toPhysical(grid, collect(ξ))), corners)))
+        corners = R == 2 ?
+            ((l[1], l[2]), (u[1], l[2]), (u[1], u[2]), (l[1], u[2])) :
+            ((l[1], l[2], l[3]), (u[1], l[2], l[3]), (u[1], u[2], l[3]), (l[1], u[2], l[3]),
+             (l[1], l[2], u[3]), (u[1], l[2], u[3]), (u[1], u[2], u[3]), (l[1], u[2], u[3]))
+        push!(E, _element_type(R)(map(corners) do ξ
+            merge(ξ, FerriteGismo.toPhysical(grid, collect(ξ)))
+        end))
     end
     return E, merge.points
 end
@@ -266,7 +269,7 @@ end
 mesh_faces(E::AbstractVector{<:QuadFace}) = (E, boundary_edges(E))
 
 """
-    IGAToComodo(grid; digits = 10) -> (E, Ve, F, Fb, Vc)
+    IGAToComodo(grid) -> (E, Ve, F, Fb, Vc)
 
 Comodo data for a FerriteIGA `BezierGrid` or a FerriteGismo `IGAGrid`.
 
@@ -276,15 +279,15 @@ Comodo data for a FerriteIGA `BezierGrid` or a FerriteGismo `IGAGrid`.
     Fb : boundary faces (solids) or boundary edges (plates, surfaces)
     Vc : control points
 """
-function IGAToComodo(grid; digits::Int = 10)
-    E, Ve = element_mesh(grid; digits)
+function IGAToComodo(grid)
+    E, Ve = element_mesh(grid)
     F, Fb = mesh_faces(E)
     Vc    = control_points(grid)
     return E, Ve, F, Fb, Vc
 end
 
-function get_boundary_iga(grid, facetset; digits = 10)
-    E, Ve = element_mesh(grid; digits)
+function get_boundary_iga(grid, facetset)
+    E, Ve = element_mesh(grid)
     R = parametric_dim(grid)
 
     refshape = R == 2 ? Ferrite.RefQuadrilateral : Ferrite.RefHexahedron
